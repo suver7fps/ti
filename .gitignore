@@ -1,0 +1,13 @@
+# Gradle / Android build output
+.gradle/
+.kotlin/
+build/
+/local.properties
+*.apk
+*.aab
+.idea/
+*.iml
+.DS_Store
+
+# Personal reference photo (face). Put your own here or in /storage/emulated/0/ti/reference.jpg
+app/src/main/assets/reference.jpg
