@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "ti" with the dot of the i replaced by three layered face outlines (the timelapse idea). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="4.5" android:translateY="5">
+        <!-- t -->
+        <path android:fillColor="#FFD600"
+            android:pathData="M34,36 h8 v32 q0,5 5,5 h4 v7 h-6 q-11,0 -11,-11 Z M27,46 h24 v7 h-24 Z" />
+        <!-- i stem -->
+        <path android:fillColor="#FFD600" android:pathData="M58,46 h8 v34 h-8 Z" />
+        <!-- dot: layered faces, back to front -->
+        <path android:strokeColor="#FFD600" android:strokeAlpha="0.3" android:strokeWidth="2"
+            android:fillColor="#00000000" android:pathData="M54,18 C59.3,18 62,22 62,27 C62,33 58,38 54,38 C50,38 46,33 46,27 C46,22 48.7,18 54,18 Z" />
+        <path android:strokeColor="#FFD600" android:strokeAlpha="0.6" android:strokeWidth="2"
+            android:fillColor="#00000000" android:pathData="M58,18 C63.3,18 66,22 66,27 C66,33 62,38 58,38 C54,38 50,33 50,27 C50,22 52.7,18 58,18 Z" />
+        <path android:strokeColor="#FFD600" android:strokeWidth="2.4"
+            android:fillColor="#00000000" android:pathData="M62,18 C67.3,18 70,22 70,27 C70,33 66,38 62,38 C58,38 54,33 54,27 C54,22 56.7,18 62,18 Z" />
+        <path android:fillColor="#FFD600"
+            android:pathData="M59.2,27m-1.4,0a1.4,1.4 0,1 1,2.8 0a1.4,1.4 0,1 1,-2.8 0 M64.8,27m-1.4,0a1.4,1.4 0,1 1,2.8 0a1.4,1.4 0,1 1,-2.8 0" />
+    </group>
+</vector>
