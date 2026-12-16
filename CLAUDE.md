@@ -39,6 +39,10 @@ The template values came from running the `calibrate` hook on the reference phot
 
 **Mirroring and sign conventions.** ImageAnalysis frames are *not* mirrored. `onFaces` flips x (`1 - x/w`) and passes `-headEulerAngleY` as yaw. Pitch is unaffected. `YAW_REF`/`PITCH_REF` were measured on mirrored images. In mirrored coordinates, negative yaw means the nose points to the screen's left.
 
+**Capture flow** is the `Shot` state machine in `MainActivity`: LIVE → CAPTURING → FROZEN → SAVING → LIVE. `save()` (✓) is the only writer. ✕ and back (via `onBackPressedDispatcher`, since `onBackPressed` isn't called under predictive back) cancel only from FROZEN. Both buttons are locked during SAVING: previously, pressing ✕ mid-write looked like a cancel, but the photo was saved anyway. `shotId` drops stale async capture results. Every transition is logged under tag `ti`.
+
+**`GalleryActivity`** shows photos newest first in a `GridView`. Tap opens a viewer; long-press starts multi-select. Delete goes through `Storage.delete`, which removes the photo together with its `.src` copy and bumps `Storage.version`, so `MainActivity` reloads the ghost overlay on resume. Thumbnails are set straight into visible cells; calling `notifyDataSetChanged` per thumbnail made taps hit the wrong cell.
+
 **Storage (`Storage.kt`)** uses direct `File` I/O under `/storage/emulated/0/ti/` and needs `MANAGE_EXTERNAL_STORAGE`. `MainActivity` gates on `Environment.isExternalStorageManager()`.
 - `ti_yyyyMMdd_HHmmss.jpg`: photo with the watermark. The date is parsed back from this filename.
 - `.src/<same name>`: clean copy without the watermark. The ghost overlay and the video read these via `sourceFor()`, so the burned-in date never shifts during alignment.

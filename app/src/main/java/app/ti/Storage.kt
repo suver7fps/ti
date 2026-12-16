@@ -26,6 +26,18 @@ object Storage {
         runCatching { context.assets.open("reference.jpg").use { BitmapFactory.decodeStream(it) } }.getOrNull()
             ?: File(dir, "reference.jpg").takeIf { it.exists() }?.let { decode(it, 1080) }
 
+    /** Bumped whenever photos are added or removed, so screens know to reload. */
+    @Volatile var version = 0
+        private set
+
+    /** Deletes a photo and its clean copy. Returns true if the photo is gone. */
+    fun delete(photo: File): Boolean {
+        File(srcDir, photo.name).delete()
+        val gone = photo.delete() || !photo.exists()
+        version++
+        return gone
+    }
+
     fun ensure() {
         srcDir.mkdirs()
         File(dir, ".nomedia").let { if (!it.exists()) it.createNewFile() }
@@ -39,6 +51,7 @@ object Storage {
         val out = File(dir, name)
         out.outputStream().use { marked.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         marked.recycle()
+        version++
         return out
     }
 

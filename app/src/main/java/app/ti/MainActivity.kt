@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var btnCancel: TextView
     private lateinit var btnSave: TextView
     private lateinit var btnVideo: TextView
+    private lateinit var btnGallery: TextView
     private lateinit var gate: View
     private lateinit var busy: View
     private lateinit var busyText: TextView
@@ -82,6 +83,12 @@ class MainActivity : ComponentActivity() {
     private var cameraStarted = false
     private var askedCamera = false
     private var frozen: Bitmap? = null
+
+    /** Capture flow: LIVE → CAPTURING → FROZEN → (✓) SAVING → LIVE, or (✕ / back) FROZEN → LIVE. */
+    private enum class Shot { LIVE, CAPTURING, FROZEN, SAVING }
+    private var shot = Shot.LIVE
+    private var shotId = 0          // bumped on every capture/cancel; stale async results are dropped
+    private var ghostVersion = -1   // Storage.version the ghost overlay was built from
     private var ghostPhoto: Bitmap? = null
     private var ghostContour: Bitmap? = null
     private var refContour: Bitmap? = null
@@ -106,6 +113,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(buildUi())
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when (shot) {
+                    Shot.FROZEN -> cancelShot("back")
+                    Shot.CAPTURING, Shot.SAVING -> Unit // wait until it settles
+                    Shot.LIVE -> { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                }
+            }
+        })
         loadReferenceContour()
         handleDebugIntent(intent)
     }
@@ -181,11 +197,6 @@ class MainActivity : ComponentActivity() {
         analysisExecutor.shutdown()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (frozen != null) unfreeze() else @Suppress("DEPRECATION") super.onBackPressed()
-    }
-
     // ---------------------------------------------------------------- permissions
 
     private fun checkPermissions() {
@@ -195,7 +206,7 @@ class MainActivity : ComponentActivity() {
         }
         gate.visibility = View.GONE
         Storage.ensure()
-        if (ghostPhoto == null) loadGhost()
+        if (ghostVersion != Storage.version) loadGhost()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             if (!cameraStarted) startCamera()
         } else if (!askedCamera) {
@@ -268,7 +279,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onFaces(faces: List<Face>, w: Int, h: Int) {
-        if (frozen != null) return
+        if (shot != Shot.LIVE) return
         val face = faces.maxByOrNull { it.boundingBox.width() }
         val l = face?.getLandmark(FaceLandmark.LEFT_EYE)?.position
         val r = face?.getLandmark(FaceLandmark.RIGHT_EYE)?.position
@@ -291,20 +302,26 @@ class MainActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- capture / save
 
+    private fun log(msg: String) = android.util.Log.i("ti", "shot#$shotId $shot: $msg")
+
     private fun capture() {
         val cap = imageCapture ?: return
-        if (frozen != null) return
+        if (shot != Shot.LIVE) { log("shutter ignored"); return }
+        shot = Shot.CAPTURING
+        val id = ++shotId
+        log("capture")
         shutter.isEnabled = false
         cap.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
                 lifecycleScope.launch {
                     val bmp = withContext(Dispatchers.Default) { toUprightMirrored(image) }
+                    if (id != shotId || shot != Shot.CAPTURING) { log("stale capture dropped"); bmp.recycle(); return@launch }
                     showFrozen(bmp)
                 }
             }
 
             override fun onError(exception: ImageCaptureException) {
-                shutter.isEnabled = true
+                if (id == shotId) { shot = Shot.LIVE; shutter.isEnabled = true }
                 toast("Ошибка съёмки: ${exception.message}")
             }
         })
@@ -324,6 +341,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showFrozen(bmp: Bitmap) {
+        shot = Shot.FROZEN
+        log("frozen")
         frozen = bmp
         frozenView.setImageBitmap(bmp)
         frozenView.visibility = View.VISIBLE
@@ -331,43 +350,64 @@ class MainActivity : ComponentActivity() {
         guide.visibility = View.GONE
         hint.visibility = View.GONE
         btnVideo.visibility = View.INVISIBLE
+        btnGallery.visibility = View.INVISIBLE
         btnCancel.visibility = View.VISIBLE
         btnSave.visibility = View.VISIBLE
+        btnCancel.isEnabled = true; btnSave.isEnabled = true
+        btnCancel.alpha = 1f; btnSave.alpha = 1f
         shutter.alpha = 0.3f
     }
 
-    private fun unfreeze() {
+    /** ✕ or back: discard the frozen frame. Never writes anything. */
+    private fun cancelShot(source: String) {
+        if (shot != Shot.FROZEN) { log("cancel ignored ($source)"); return }
+        log("cancel ($source) — nothing saved")
+        shotId++
+        backToLive()
+    }
+
+    private fun backToLive() {
+        shot = Shot.LIVE
         frozen = null
         frozenView.setImageDrawable(null)
         frozenView.visibility = View.GONE
         guide.visibility = if (prefs.getBoolean("guide", true)) View.VISIBLE else View.GONE
         hint.visibility = guide.visibility
         btnVideo.visibility = View.VISIBLE
+        btnGallery.visibility = View.VISIBLE
         btnCancel.visibility = View.GONE
         btnSave.visibility = View.GONE
-        btnSave.isEnabled = true
         shutter.alpha = 1f
         shutter.isEnabled = true
         applyGhost()
     }
 
+    /** ✓: the only place a photo is written. */
     private fun save() {
+        if (shot != Shot.FROZEN) { log("save ignored"); return }
         val bmp = frozen ?: return
-        btnSave.isEnabled = false
+        shot = Shot.SAVING
+        log("save")
+        // Both buttons locked while writing, so ✕ can't look like it "cancelled" a save in progress.
+        btnSave.isEnabled = false; btnCancel.isEnabled = false
+        btnSave.alpha = 0.4f; btnCancel.alpha = 0.4f
         lifecycleScope.launch {
             val ok = runCatching { withContext(Dispatchers.IO) { Storage.save(bmp, Date()) } }
             ok.onSuccess {
+                log("saved ${it.name}")
                 toast("Сохранено")
                 val small = withContext(Dispatchers.Default) { Bitmap.createScaledBitmap(bmp, 1080, 1080 * bmp.height / bmp.width, true) }
                 setGhost(small)
+                ghostVersion = Storage.version
             }.onFailure { toast("Не удалось сохранить: ${it.message}") }
-            unfreeze()
+            backToLive()
         }
     }
 
     // ---------------------------------------------------------------- ghost overlay
 
     private fun loadGhost() {
+        ghostVersion = Storage.version
         lifecycleScope.launch {
             val last = withContext(Dispatchers.IO) {
                 Storage.photos().lastOrNull()?.let { Storage.decode(Storage.sourceFor(it), 1080) }
@@ -391,7 +431,7 @@ class MainActivity : ComponentActivity() {
         val bmp = when (mode) { 0 -> ghostPhoto; 1 -> ghostContour; else -> refContour }
         ghost.setImageBitmap(bmp)
         ghost.alpha = slider.progress / 100f
-        ghost.visibility = if (frozen == null && bmp != null && slider.progress > 0) View.VISIBLE else View.GONE
+        ghost.visibility = if (shot == Shot.LIVE && bmp != null && slider.progress > 0) View.VISIBLE else View.GONE
     }
 
     // ---------------------------------------------------------------- video
@@ -545,7 +585,7 @@ class MainActivity : ComponentActivity() {
         }
         btnCancel = roundButton("✕", 0x99E53935.toInt(), 62, 26f).apply {
             translationX = -dp(105).toFloat(); visibility = View.GONE
-            setOnClickListener { unfreeze() }
+            setOnClickListener { cancelShot("✕") }
         }
         btnSave = roundButton("✓", 0x9900C853.toInt(), 62, 28f).apply {
             translationX = dp(105).toFloat(); visibility = View.GONE
@@ -557,7 +597,14 @@ class MainActivity : ComponentActivity() {
             }
             setOnClickListener { makeVideo() }
         }
-        buttons.addView(btnVideo); buttons.addView(shutter); buttons.addView(btnCancel); buttons.addView(btnSave)
+        btnGallery = roundButton("▦", 0x33FFFFFF, 54, 24f).apply {
+            (layoutParams as FrameLayout.LayoutParams).apply {
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL; marginEnd = dp(24)
+            }
+            contentDescription = "Снимки"
+            setOnClickListener { startActivity(Intent(this@MainActivity, GalleryActivity::class.java)) }
+        }
+        buttons.addView(btnVideo); buttons.addView(btnGallery); buttons.addView(shutter); buttons.addView(btnCancel); buttons.addView(btnSave)
         controls.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, dp(110)).apply { topMargin = dp(8) })
 
         // Busy overlay (video rendering)
