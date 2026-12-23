@@ -9,7 +9,6 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.PointF
 import android.graphics.drawable.GradientDrawable
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -24,7 +23,6 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -53,8 +51,6 @@ import com.google.mlkit.vision.face.FaceLandmark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -72,12 +68,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var shutter: View
     private lateinit var btnCancel: TextView
     private lateinit var btnSave: TextView
-    private lateinit var btnVideo: TextView
     private lateinit var btnGallery: TextView
     private lateinit var gate: View
-    private lateinit var busy: View
-    private lateinit var busyText: TextView
-    private lateinit var busyBar: ProgressBar
 
     private var imageCapture: ImageCapture? = null
     private var cameraStarted = false
@@ -136,12 +128,12 @@ class MainActivity : ComponentActivity() {
         checkPermissions()
     }
 
-    /** Debug builds only: `adb shell am start -n app.ti/.MainActivity --ez renderVideo true` */
+    /** Debug builds only: `adb shell am start -n app.ti/.MainActivity --ez renderVideo true [--es style 3,FLOW,EVEN,EVEN,SPLIT,DATE,FULL]` */
     private fun handleDebugIntent(i: Intent) {
         val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         if (debuggable && i.getBooleanExtra("renderVideo", false)) {
             i.removeExtra("renderVideo")
-            makeVideo()
+            startActivity(Intent(this, VideoActivity::class.java).putExtra("save", true).putExtra("style", i.getStringExtra("style")))
         }
         if (debuggable && i.getBooleanExtra("calibrate", false)) {
             i.removeExtra("calibrate")
@@ -349,7 +341,6 @@ class MainActivity : ComponentActivity() {
         ghost.visibility = View.GONE
         guide.visibility = View.GONE
         hint.visibility = View.GONE
-        btnVideo.visibility = View.INVISIBLE
         btnGallery.visibility = View.INVISIBLE
         btnCancel.visibility = View.VISIBLE
         btnSave.visibility = View.VISIBLE
@@ -373,7 +364,6 @@ class MainActivity : ComponentActivity() {
         frozenView.visibility = View.GONE
         guide.visibility = if (prefs.getBoolean("guide", true)) View.VISIBLE else View.GONE
         hint.visibility = guide.visibility
-        btnVideo.visibility = View.VISIBLE
         btnGallery.visibility = View.VISIBLE
         btnCancel.visibility = View.GONE
         btnSave.visibility = View.GONE
@@ -432,41 +422,6 @@ class MainActivity : ComponentActivity() {
         ghost.setImageBitmap(bmp)
         ghost.alpha = slider.progress / 100f
         ghost.visibility = if (shot == Shot.LIVE && bmp != null && slider.progress > 0) View.VISIBLE else View.GONE
-    }
-
-    // ---------------------------------------------------------------- video
-
-    private fun makeVideo() {
-        val photos = Storage.photos()
-        android.util.Log.i("ti", "makeVideo: ${photos.size} photos")
-        if (photos.isEmpty()) { toast("Пока нет ни одного фото"); return }
-        busy.visibility = View.VISIBLE
-        busyBar.max = photos.size
-        busyBar.progress = 0
-        busyText.text = "Готовлю видео…"
-        lifecycleScope.launch {
-            val movies = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES).apply { mkdirs() }
-            val out = File(movies, "ti_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4")
-            val part = File(movies, ".${out.name}.part") // renamed only when complete
-            val result = runCatching {
-                withContext(Dispatchers.Default) {
-                    VideoRenderer().render(photos, part) { done, total ->
-                        runOnUiThread { busyBar.progress = done; busyText.text = "Видео: $done / $total" }
-                    }
-                }
-            }
-            busy.visibility = View.GONE
-            if (result.isSuccess && !part.renameTo(out)) part.delete()
-            result.onSuccess {
-                android.util.Log.i("ti", "video ok: $out ${out.length()}")
-                MediaScannerConnection.scanFile(this@MainActivity, arrayOf(out.path), arrayOf("video/mp4"), null)
-                startActivity(Intent(this@MainActivity, PlayerActivity::class.java).putExtra("path", out.path))
-            }.onFailure {
-                part.delete()
-                android.util.Log.e("ti", "video failed", it)
-                toast("Ошибка видео: ${it.message}")
-            }
-        }
     }
 
     // ---------------------------------------------------------------- UI
@@ -591,12 +546,6 @@ class MainActivity : ComponentActivity() {
             translationX = dp(105).toFloat(); visibility = View.GONE
             setOnClickListener { save() }
         }
-        btnVideo = roundButton("🎬", 0x33FFFFFF, 54, 22f).apply {
-            (layoutParams as FrameLayout.LayoutParams).apply {
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL; marginStart = dp(24)
-            }
-            setOnClickListener { makeVideo() }
-        }
         btnGallery = roundButton("▦", 0x33FFFFFF, 54, 24f).apply {
             (layoutParams as FrameLayout.LayoutParams).apply {
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL; marginEnd = dp(24)
@@ -604,20 +553,8 @@ class MainActivity : ComponentActivity() {
             contentDescription = "Снимки"
             setOnClickListener { startActivity(Intent(this@MainActivity, GalleryActivity::class.java)) }
         }
-        buttons.addView(btnVideo); buttons.addView(btnGallery); buttons.addView(shutter); buttons.addView(btnCancel); buttons.addView(btnSave)
+        buttons.addView(btnGallery); buttons.addView(shutter); buttons.addView(btnCancel); buttons.addView(btnSave)
         controls.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, dp(110)).apply { topMargin = dp(8) })
-
-        // Busy overlay (video rendering)
-        busyText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER }
-        busyBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
-        busy = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setBackgroundColor(0xDD000000.toInt()); visibility = View.GONE; isClickable = true
-            setPadding(dp(40), 0, dp(40), 0)
-            addView(busyText, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(busyBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
-        }
-        root.addView(busy, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         // Permission gate (all files access)
         gate = LinearLayout(this).apply {

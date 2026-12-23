@@ -18,15 +18,21 @@ object ImageUtils {
 
     /** Draws the small yellow date in the bottom-left corner of a canvas of size w×h. */
     fun drawDate(canvas: Canvas, w: Int, h: Int, date: Date) {
-        val size = h * 0.022f
+        val margin = w * 0.03f
+        drawLabel(canvas, dateText(date), margin, h - margin, h * 0.022f)
+    }
+
+    /** Small yellow text with a soft shadow. [x] is its left edge, or the right one if [right]. */
+    fun drawLabel(canvas: Canvas, text: String, x: Float, baseline: Float, size: Float, right: Boolean = false, alpha: Float = 1f) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = YELLOW
+            this.alpha = (255 * alpha).toInt()
             textSize = size
+            textAlign = if (right) Paint.Align.RIGHT else Paint.Align.LEFT
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            setShadowLayer(size * 0.15f, 0f, 0f, 0xAA000000.toInt())
+            setShadowLayer(size * 0.15f, 0f, 0f, Color.argb((0xAA * alpha).toInt(), 0, 0, 0))
         }
-        val margin = w * 0.03f
-        canvas.drawText(dateText(date), margin, h - margin, p)
+        canvas.drawText(text, x, baseline, p)
     }
 
     fun watermark(src: Bitmap, date: Date): Bitmap {

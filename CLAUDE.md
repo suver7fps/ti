@@ -10,7 +10,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ./gradlew assembleDebug                      # debug APK (debuggable: enables the adb hooks below)
 ./gradlew assembleRelease                    # release APK, signed with the local debug key (personal sideload, not Play)
 adb install -r app/build/outputs/apk/release/app-release.apk
-./gradlew lint                               # AGP lint; there are no unit or instrumented tests
+./gradlew lint                               # AGP lint
+./gradlew testDebugUnitTest                  # JVM tests of the video timeline (TimelineTest); nothing else has tests
+./gradlew testDebugUnitTest --tests 'app.ti.TimelineTest.easeIsSlowerAtTheEdges'
 ```
 
 Toolchain: AGP 9.5 with built-in Kotlin (no `org.jetbrains.kotlin.android` plugin), Gradle 9.9 wrapper, compileSdk/targetSdk 36, minSdk 30, Java 17.
@@ -19,10 +21,15 @@ Debug-build-only hooks (`MainActivity.handleDebugIntent`). Force-stop first, oth
 
 ```bash
 adb shell am force-stop app.ti
-adb shell am start -n app.ti/.MainActivity --ez renderVideo true   # render the timelapse without touching the UI
+adb shell am start -n app.ti/.MainActivity --ez renderVideo true   # save the timelapse without touching the UI
+#   optional style, not remembered (VideoStyle.encode): --es style 3,FLOW,EVEN,EVEN,SPLIT,DATE,FULL
 adb shell am start -n app.ti/.MainActivity --ez calibrate true     # ML Kit landmarks/contours of the reference + every photo
 adb logcat -d -s ti:I ti-cal:I
 ```
+
+Behind the lock screen the app runs on the slow cores, so timings from such runs are several times too long.
+
+`/storage/emulated/0/ti/` on the owner's phone is their only archive. To test deletion or a year of photos, build a throwaway copy of the project with another `applicationId` and another folder name in `Storage.kt`.
 
 Permissions for testing without the UI: `adb shell pm grant app.ti android.permission.CAMERA` and `adb shell appops set --uid app.ti MANAGE_EXTERNAL_STORAGE allow`.
 
@@ -33,7 +40,7 @@ Permissions for testing without the UI: `adb shell pm grant app.ti android.permi
 **`FaceTemplate` is the single source of truth for the target face.** Three consumers read it:
 - `GuideOverlayView` draws the guide. The oval is a hand-made egg shape (the user rejected the ML Kit contour oval). The eye, nose and lip contours and the ear anchors are ML Kit measurements.
 - `MainActivity.onFaces` runs the live check through `FaceTemplate.evaluate`: eye scale and position, roll, yaw, pitch, with hint strings.
-- `VideoRenderer.eyeMatrix` aligns every timelapse frame by mapping the detected eyes onto `EYE_L`/`EYE_R` with a similarity transform, plus a 5% `ZOOM` so rotation never exposes black corners.
+- `FaceAlign.matrix` (`Reel.kt`) aligns every timelapse frame by mapping the detected eyes onto `EYE_L`/`EYE_R` with a similarity transform, plus a 5% `ZOOM`. Where the frame still sticks out of the photo, `FaceAlign.draw` continues the photo mirrored.
 
 The template values came from running the `calibrate` hook on the reference photo. If you change the reference, re-measure and paste the new values.
 
@@ -41,18 +48,24 @@ The template values came from running the `calibrate` hook on the reference phot
 
 **Capture flow** is the `Shot` state machine in `MainActivity`: LIVE → CAPTURING → FROZEN → SAVING → LIVE. `save()` (✓) is the only writer. ✕ and back (via `onBackPressedDispatcher`, since `onBackPressed` isn't called under predictive back) cancel only from FROZEN. Both buttons are locked during SAVING: previously, pressing ✕ mid-write looked like a cancel, but the photo was saved anyway. `shotId` drops stale async capture results. Every transition is logged under tag `ti`.
 
-**`GalleryActivity`** shows photos newest first in a `GridView`. Tap opens a viewer; long-press starts multi-select. Delete goes through `Storage.delete`, which removes the photo together with its `.src` copy and bumps `Storage.version`, so `MainActivity` reloads the ghost overlay on resume. Thumbnails are set straight into visible cells; calling `notifyDataSetChanged` per thumbnail made taps hit the wrong cell.
+**`GalleryActivity`** shows photos newest first in a `GridView`. Tap opens a viewer; long-press starts multi-select. Delete goes through `Storage.delete`, which removes the photo together with its `.src` copy and bumps `Storage.version`, so `MainActivity` reloads the ghost overlay on resume. The «Видео» button here is the only way to the timelapse; `reload()` also prunes `FrameStore` and starts preparing new photos, so the preview can start at once. Thumbnails are set straight into visible cells; calling `notifyDataSetChanged` per thumbnail made taps hit the wrong cell.
 
 **Storage (`Storage.kt`)** uses direct `File` I/O under `/storage/emulated/0/ti/` and needs `MANAGE_EXTERNAL_STORAGE`. `MainActivity` gates on `Environment.isExternalStorageManager()`.
 - `ti_yyyyMMdd_HHmmss.jpg`: photo with the watermark. The date is parsed back from this filename.
 - `.src/<same name>`: clean copy without the watermark. The ghost overlay and the video read these via `sourceFor()`, so the burned-in date never shifts during alignment.
 - `.nomedia`: hides the folder from gallery apps.
 
-Videos go straight to `Movies/` as `.ti_*.mp4.part` and are renamed only on success, then media-scanned.
+Videos go straight to `Movies/` as `.ti_*.mp4.part` and are renamed only on success, then media-scanned. A `.part` left by a killed save is deleted by the next one.
 
 **Overlay modes**, saved in SharedPreferences `"ti"` under the key `ghostMode`: 0 = previous clean photo, 1 = edge map of it (`ImageUtils.contour`: Sobel at 540px, top 10% magnitudes), 2 = static edge map of the reference photo. One opacity slider applies to all three modes.
 
-**`VideoRenderer`** encodes H.264 1080×1440 with `MediaCodec` and `MediaMuxer` through `getInputImage()` (YUV420 flexible, not an input Surface), so presentation timestamps are explicit. Timing: 24 fps, 3 frames per photo with cross-fade alphas `FADE`, then 1 s hold on the last photo. ARGB is converted to planar arrays once per distinct frame (`convert`). `writePlanes` handles NV12, NV21 and planar layouts by probing whether the U and V buffers alias (`aliasOffset`). Repeated frames call `submit()` without reconverting.
+**The timelapse is described once and drawn twice.** `VideoStyle` (what the user chose, saved in prefs as `videoStyle`) and the photo timestamps go into `Timeline`, which returns a `FrameSpec` for any frame number: which photos are blended with what weights, in which vertical bands, plus captions and the divider line. It has no Android classes and is unit-tested. Two backends draw the same `FrameSpec`, and a new effect must work in both:
+- `FramePlayerView` is the live preview: 720×960 bitmaps on a hardware canvas, no rendering step. Photos load ahead of the playback position; if one is late, the clock waits.
+- `VideoRenderer` writes the file on «Сохранить»: H.264, 24 fps, 1080×1440 or 1080×1920, `MediaCodec` + `MediaMuxer` through `getInputImage()` (YUV420 flexible, not an input Surface), so timestamps are explicit. Each photo is converted to BT.709 YUV once, frames are blended directly in YUV, and only a thin strip is converted for captions. `writePlanes` handles NV12, NV21 and planar layouts by probing whether the U and V buffers alias (`aliasOffset`).
+
+`Reel` holds what both need: files, `FrameStore.Meta`, captions and `LightCurves` (Light.EVEN: white balance gain, then one soft brightness curve, as 256-entry tables). Keep `VideoStyle.RATES` divisors of 24, otherwise photos get uneven numbers of frames.
+
+**`FrameStore`** computes per photo, once: eye positions (ML Kit ACCURATE on a 480 px copy; larger input is slower and no more precise), median skin colour, and the aligned 720×960 JPEG. All of it lives in `cacheDir/frames_vN`, keyed by file name. Bump `VERSION` when alignment or the format changes. `prune` must run after deletions: a deleted photo must not survive in the cache.
 
 ## Reference photo (private)
 

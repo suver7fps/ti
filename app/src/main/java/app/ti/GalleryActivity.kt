@@ -2,6 +2,7 @@ package app.ti
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -33,6 +34,7 @@ import java.util.Locale
 /**
  * All saved photos, newest first.
  * Tap opens a photo (‹ › to step, «Удалить» to delete). Long-press starts multi-select for bulk delete.
+ * «Видео» opens the timelapse made of all photos.
  */
 class GalleryActivity : ComponentActivity() {
 
@@ -45,6 +47,7 @@ class GalleryActivity : ComponentActivity() {
     private lateinit var title: TextView
     private lateinit var leftBtn: TextView
     private lateinit var deleteBtn: TextView
+    private lateinit var videoBtn: TextView
     private lateinit var empty: TextView
     private lateinit var viewer: View
     private lateinit var viewerImage: ImageView
@@ -77,7 +80,8 @@ class GalleryActivity : ComponentActivity() {
 
     private fun reload() {
         lifecycleScope.launch {
-            photos = withContext(Dispatchers.IO) { Storage.photos().reversed() }
+            photos = withContext(Dispatchers.IO) { Storage.photos().reversed().also { FrameStore.prune(this@GalleryActivity, it) } }
+            photos.forEach { FrameStore.meta(this@GalleryActivity, it) } // so that «Видео» starts playing at once
             selected.retainAll(photos.map { it.name }.toSet())
             adapter.notifyDataSetChanged()
             empty.visibility = if (photos.isEmpty()) View.VISIBLE else View.GONE
@@ -153,6 +157,7 @@ class GalleryActivity : ComponentActivity() {
     // ---------------------------------------------------------------- top bar
 
     private fun refreshBar() {
+        videoBtn.visibility = if (viewing < 0 && selected.isEmpty() && photos.isNotEmpty()) View.VISIBLE else View.GONE
         when {
             viewing >= 0 -> {
                 title.text = "Снимок"
@@ -216,9 +221,16 @@ class GalleryActivity : ComponentActivity() {
             visibility = View.GONE
             setOnClickListener { onDeleteClicked() }
         }
+        videoBtn = TextView(this).apply {
+            text = "Видео"; setTextColor(Color.BLACK); textSize = 15f; gravity = Gravity.CENTER
+            background = pill(ImageUtils.YELLOW); setPadding(dp(16), dp(8), dp(16), dp(8))
+            visibility = View.GONE
+            setOnClickListener { startActivity(Intent(this@GalleryActivity, VideoActivity::class.java)) }
+        }
         bar.addView(leftBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         bar.addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         bar.addView(deleteBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        bar.addView(videoBtn, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         column.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         val content = FrameLayout(this)
