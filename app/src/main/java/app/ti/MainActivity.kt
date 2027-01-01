@@ -10,6 +10,7 @@ import android.graphics.Matrix
 import android.graphics.PointF
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
@@ -69,6 +70,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var btnCancel: TextView
     private lateinit var btnSave: TextView
     private lateinit var btnGallery: TextView
+    private lateinit var btnSettings: TextView
     private lateinit var gate: View
 
     private var imageCapture: ImageCapture? = null
@@ -100,6 +102,7 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
             if (ok) startCamera() else toast("Без камеры приложение не работает")
         }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,6 +118,7 @@ class MainActivity : ComponentActivity() {
             }
         })
         loadReferenceContour()
+        Reminder.schedule(this)
         handleDebugIntent(intent)
     }
 
@@ -201,10 +205,18 @@ class MainActivity : ComponentActivity() {
         if (ghostVersion != Storage.version) loadGhost()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             if (!cameraStarted) startCamera()
+            askNotifications()
         } else if (!askedCamera) {
             askedCamera = true
             cameraPermission.launch(Manifest.permission.CAMERA)
         }
+    }
+
+    /** Once, and only after the camera works. Later the settings screen tells if notifications are blocked. */
+    private fun askNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || !Reminder.isOn(this) || prefs.getBoolean("askedNotifications", false)) return
+        prefs.edit().putBoolean("askedNotifications", true).apply()
+        if (!Reminder.allowed(this)) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     // ---------------------------------------------------------------- camera
@@ -342,6 +354,7 @@ class MainActivity : ComponentActivity() {
         guide.visibility = View.GONE
         hint.visibility = View.GONE
         btnGallery.visibility = View.INVISIBLE
+        btnSettings.visibility = View.INVISIBLE
         btnCancel.visibility = View.VISIBLE
         btnSave.visibility = View.VISIBLE
         btnCancel.isEnabled = true; btnSave.isEnabled = true
@@ -365,6 +378,7 @@ class MainActivity : ComponentActivity() {
         guide.visibility = if (prefs.getBoolean("guide", true)) View.VISIBLE else View.GONE
         hint.visibility = guide.visibility
         btnGallery.visibility = View.VISIBLE
+        btnSettings.visibility = View.VISIBLE
         btnCancel.visibility = View.GONE
         btnSave.visibility = View.GONE
         shutter.alpha = 1f
@@ -386,6 +400,7 @@ class MainActivity : ComponentActivity() {
             ok.onSuccess {
                 log("saved ${it.name}")
                 toast("Сохранено")
+                Reminder.dismiss(this@MainActivity)
                 val small = withContext(Dispatchers.Default) { Bitmap.createScaledBitmap(bmp, 1080, 1080 * bmp.height / bmp.width, true) }
                 setGhost(small)
                 ghostVersion = Storage.version
@@ -553,7 +568,14 @@ class MainActivity : ComponentActivity() {
             contentDescription = "Снимки"
             setOnClickListener { startActivity(Intent(this@MainActivity, GalleryActivity::class.java)) }
         }
-        buttons.addView(btnGallery); buttons.addView(shutter); buttons.addView(btnCancel); buttons.addView(btnSave)
+        btnSettings = roundButton("⚙\uFE0E", 0x33FFFFFF, 54, 24f).apply {
+            (layoutParams as FrameLayout.LayoutParams).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL; marginStart = dp(24)
+            }
+            contentDescription = "Настройки"
+            setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
+        }
+        buttons.addView(btnSettings); buttons.addView(btnGallery); buttons.addView(shutter); buttons.addView(btnCancel); buttons.addView(btnSave)
         controls.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, dp(110)).apply { topMargin = dp(8) })
 
         // Permission gate (all files access)

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar icon: the launcher's "ti" without the layered faces, which are too fine at this size. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="72" android:viewportHeight="72">
+    <group android:translateX="-12.5" android:translateY="-12.5">
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M30,38 h9 v30 q0,4 4,4 h5 v8 h-7 q-11,0 -11,-11 Z M24,48 h26 v8 h-26 Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M60,48 h10 v32 h-10 Z" />
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M65.00,17.50 C70.56,17.50 73.40,21.70 73.40,26.95 C73.40,33.25 69.20,38.50 65.00,38.50 C60.80,38.50 56.60,33.25 56.60,26.95 C56.60,21.70 59.44,17.50 65.00,17.50 Z" />
+    </group>
+</vector>

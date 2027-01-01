@@ -8,8 +8,6 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import java.io.File
-import java.time.Instant
-import java.time.ZoneId
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.ln
@@ -24,10 +22,7 @@ class Reel(val files: List<File>, val meta: List<FrameStore.Meta>) {
     private val curves = LightCurves(meta.map { it.skin })
     private val dates = files.map { ImageUtils.dateText(Storage.dateOf(it)) }
 
-    /** A day starts at 5 am: most shots are taken after midnight and belong to the evening before. */
-    private val days = shotAt.map {
-        Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDateTime().minusHours(5).toLocalDate().toEpochDay()
-    }
+    private val days = shotAt.map { Days.of(it).toEpochDay() }
 
     /** Colour tables (r, g, b) to run a photo through, or null to leave it as it is. */
     fun tables(photo: Int, light: Light): Array<IntArray>? = if (light == Light.RAW) null else curves.tables(meta[photo].skin)

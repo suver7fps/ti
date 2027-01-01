@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ./gradlew assembleRelease                    # release APK, signed with the local debug key (personal sideload, not Play)
 adb install -r app/build/outputs/apk/release/app-release.apk
 ./gradlew lint                               # AGP lint
-./gradlew testDebugUnitTest                  # JVM tests of the video timeline (TimelineTest); nothing else has tests
+./gradlew testDebugUnitTest                  # JVM tests: video timeline (TimelineTest), reminder dates (ReminderTest)
 ./gradlew testDebugUnitTest --tests 'app.ti.TimelineTest.easeIsSlowerAtTheEdges'
 ```
 
@@ -49,6 +49,8 @@ The template values came from running the `calibrate` hook on the reference phot
 **Capture flow** is the `Shot` state machine in `MainActivity`: LIVE → CAPTURING → FROZEN → SAVING → LIVE. `save()` (✓) is the only writer. ✕ and back (via `onBackPressedDispatcher`, since `onBackPressed` isn't called under predictive back) cancel only from FROZEN. Both buttons are locked during SAVING: previously, pressing ✕ mid-write looked like a cancel, but the photo was saved anyway. `shotId` drops stale async capture results. Every transition is logged under tag `ti`.
 
 **`GalleryActivity`** shows photos newest first in a `GridView`. Tap opens a viewer; long-press starts multi-select. Delete goes through `Storage.delete`, which removes the photo together with its `.src` copy and bumps `Storage.version`, so `MainActivity` reloads the ghost overlay on resume. The «Видео» button here is the only way to the timelapse; `reload()` also prunes `FrameStore` and starts preparing new photos, so the preview can start at once. Thumbnails are set straight into visible cells; calling `notifyDataSetChanged` per thumbnail made taps hit the wrong cell.
+
+**Daily reminder (`Reminder.kt`)**: one exact alarm at a time; `ReminderReceiver` shows the notification and sets the next one. It is silent if the current day already has a photo, and a day starts at 5 am (`Days.of`, also used for day numbers in the video). `Reminder.schedule` must rerun after reboot, app update, clock changes (receiver) and force-stop (`MainActivity.onCreate`), because Android drops or shifts the alarm. Prefs: `reminderOn`, `reminderAt` (minutes since midnight), edited in `SettingsActivity`.
 
 **Storage (`Storage.kt`)** uses direct `File` I/O under `/storage/emulated/0/ti/` and needs `MANAGE_EXTERNAL_STORAGE`. `MainActivity` gates on `Environment.isExternalStorageManager()`.
 - `ti_yyyyMMdd_HHmmss.jpg`: photo with the watermark. The date is parsed back from this filename.
